@@ -1,7 +1,7 @@
 import express from 'express';
 import { z } from 'zod';
 import { getDb } from '../db.js';
-import { parse, unauthorized, badRequest, wrap } from '../http.js';
+import { parse, unauthorized, badRequest, conflict, wrap } from '../http.js';
 import { hashPassword, verifyPassword } from '../password.js';
 import {
   SESSION_COOKIE,
@@ -18,6 +18,12 @@ const router = express.Router();
 const loginSchema = z.object({
   email: z.string().trim().min(1).email(),
   password: z.string().min(1).max(200),
+});
+
+const registerSchema = z.object({
+  name: z.string().trim().min(2, 'სახელი სავალდებულოა').max(120),
+  email: z.string().trim().min(1).email('ელფოსტა არასწორია').max(160),
+  password: z.string().min(8, 'მინიმუმ 8 სიმბოლო').max(200),
 });
 
 const passwordSchema = z.object({
@@ -44,6 +50,22 @@ function noteFailure(key) {
   const entry = attempts.get(key) || { first: Date.now(), count: 0 };
   entry.count += 1;
   attempts.set(key, entry);
+}
+
+// Simple in-memory throttle: 5 new accounts per IP per hour.
+const signups = new Map();
+const SIGNUP_WINDOW = 60 * 60 * 1000;
+const MAX_SIGNUPS = 5;
+
+function signupThrottled(ip) {
+  const now = Date.now();
+  const entry = signups.get(ip);
+  if (!entry || now - entry.first > SIGNUP_WINDOW) {
+    signups.set(ip, { first: now, count: 1 });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > MAX_SIGNUPS;
 }
 
 router.post(
@@ -77,6 +99,62 @@ router.post(
         email: user.email,
         role: user.role,
         mustChangePassword: Boolean(user.must_change_password),
+      },
+      permissions: permissionsFor(user.role),
+    });
+  })
+);
+
+/**
+ * Self-service sign-up. The very first account on an empty system becomes the
+ * administrator; everyone else starts as a read-only viewer until an
+ * administrator raises their permissions (Employees screen).
+ */
+router.post(
+  '/register',
+  wrap(async (req, res) => {
+    const input = parse(registerSchema, req.body);
+    if (signupThrottled(req.ip)) {
+      throw Object.assign(new Error('ძალიან ბევრი რეგისტრაცია. სცადეთ მოგვიანებით.'), {
+        status: 429,
+      });
+    }
+    const db = getDb();
+    const admins = db
+      .prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND active = 1")
+      .get().c;
+    const role = admins === 0 ? 'admin' : 'viewer';
+    let info;
+    try {
+      info = db
+        .prepare(
+          `INSERT INTO users (name, email, password_hash, role, active, must_change_password)
+           VALUES (?, ?, ?, ?, 1, 0)`
+        )
+        .run(input.name, input.email.toLowerCase(), hashPassword(input.password), role);
+    } catch (err) {
+      if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+        throw conflict('ამ ელფოსტით მომხმარებელი უკვე არსებობს');
+      }
+      throw err;
+    }
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+    const { token, expires } = createSession(user.id, req);
+    res.cookie(SESSION_COOKIE, token, cookieOptions(req, expires));
+    req.user = { id: user.id, name: user.name, email: user.email, role: user.role };
+    audit(req, {
+      action: 'user.register',
+      entity: 'user',
+      entityId: user.id,
+      details: { email: user.email, role },
+    });
+    res.status(201).json({
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        mustChangePassword: false,
       },
       permissions: permissionsFor(user.role),
     });

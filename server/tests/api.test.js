@@ -68,6 +68,35 @@ describe('authentication', () => {
     expect(res.status).toBe(200);
     expect(res.body.user.email).toBe('admin@test.local');
   });
+
+  it('creates an account through self-registration as a viewer', async () => {
+    const agent = request.agent(app);
+    const res = await agent
+      .post('/api/auth/register')
+      .set(json)
+      .send({ name: 'ახალი მომხმარებელი', email: 'signup@test.local', password: 'Signup123!' });
+    expect(res.status).toBe(201);
+    expect(res.body.user.role).toBe('viewer');
+    expect(res.body.permissions).toContain('stock.view');
+
+    const me = await agent.get('/api/auth/me').set(json);
+    expect(me.status).toBe(200);
+    expect(me.body.user.email).toBe('signup@test.local');
+  });
+
+  it('rejects a duplicate e-mail and a short password on registration', async () => {
+    const dup = await request(app)
+      .post('/api/auth/register')
+      .set(json)
+      .send({ name: 'ახალი მომხმარებელი', email: 'signup@test.local', password: 'Signup123!' });
+    expect(dup.status).toBe(409);
+
+    const short = await request(app)
+      .post('/api/auth/register')
+      .set(json)
+      .send({ name: 'ახალი მომხმარებელი', email: 'other@test.local', password: '123' });
+    expect(short.status).toBe(400);
+  });
 });
 
 describe('warehouses and products', () => {

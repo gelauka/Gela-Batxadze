@@ -30,6 +30,12 @@ export function SessionProvider({ children }) {
     return data.user;
   }, []);
 
+  const register = useCallback(async (name, email, password) => {
+    const data = await api.post('/auth/register', { name, email, password });
+    setState({ user: data.user, permissions: data.permissions, loading: false });
+    return data.user;
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await api.post('/auth/logout', {});
@@ -52,8 +58,8 @@ export function SessionProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ ...state, login, logout, refresh, can, setUser }),
-    [state, login, logout, refresh, can, setUser]
+    () => ({ ...state, login, register, logout, refresh, can, setUser }),
+    [state, login, register, logout, refresh, can, setUser]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

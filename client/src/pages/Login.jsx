@@ -6,10 +6,12 @@ import { Button, Field, Input } from '../ui/index.jsx';
 import Icon from '../ui/icons.jsx';
 
 export default function Login() {
-  const { user, login } = useSession();
+  const { user, login, register } = useSession();
   const { t, lang, setLang } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
+  const [mode, setMode] = useState('login');
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -17,12 +19,20 @@ export default function Login() {
 
   if (user) return <Navigate to="/" replace />;
 
+  const isRegister = mode === 'register';
+
+  const switchMode = () => {
+    setMode(isRegister ? 'login' : 'register');
+    setError('');
+  };
+
   const submit = async (event) => {
     event.preventDefault();
     setError('');
     setBusy(true);
     try {
-      await login(email.trim(), password);
+      if (isRegister) await register(name.trim(), email.trim(), password);
+      else await login(email.trim(), password);
       const target = location.state?.from && location.state.from !== '/login' ? location.state.from : '/';
       navigate(target, { replace: true });
     } catch (err) {
@@ -73,9 +83,24 @@ export default function Login() {
               English
             </button>
           </div>
-          <h2>{t('login.title')}</h2>
-          <p className="auth-sub">{t('login.subtitle')}</p>
+          <h2>{isRegister ? t('login.registerTitle') : t('login.title')}</h2>
+          <p className="auth-sub">
+            {isRegister ? t('login.registerSubtitle') : t('login.subtitle')}
+          </p>
           <form onSubmit={submit} className="form-grid">
+            {isRegister ? (
+              <Field label={t('login.name')} required>
+                <Input
+                  type="text"
+                  autoComplete="name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder={t('login.namePlaceholder')}
+                  minLength={2}
+                  required
+                />
+              </Field>
+            ) : null}
             <Field label={t('login.email')} required>
               <Input
                 type="email"
@@ -89,18 +114,26 @@ export default function Login() {
             <Field label={t('login.password')} required>
               <Input
                 type="password"
-                autoComplete="current-password"
+                autoComplete={isRegister ? 'new-password' : 'current-password'}
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
+                minLength={isRegister ? 8 : undefined}
                 required
               />
             </Field>
             {error ? <p className="form-error">{error}</p> : null}
             <Button variant="primary" type="submit" loading={busy} className="btn-block">
-              {t('login.submit')}
+              {isRegister ? t('login.registerSubmit') : t('login.submit')}
             </Button>
           </form>
-          <p className="auth-hint">{t('login.hint')}</p>
+          <p className="auth-hint">
+            <button type="button" className="auth-switch" onClick={switchMode}>
+              {isRegister ? t('login.loginLink') : t('login.registerLink')}
+            </button>
+          </p>
+          <p className="auth-hint auth-note">
+            {isRegister ? t('login.registerNote') : t('login.hint')}
+          </p>
         </div>
       </main>
     </div>
