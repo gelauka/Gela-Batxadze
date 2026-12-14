@@ -47,6 +47,11 @@ export default function Products() {
     setPage(1);
   }, [debounced, category, low, sort, dir]);
 
+  // Keep the "low stock only" filter in sync with the dashboard link.
+  useEffect(() => {
+    setLow(searchParams.get('low') === '1');
+  }, [searchParams]);
+
   useEffect(() => {
     if (searchParams.get('new') === '1' && can('products.write')) {
       setEditing({ fresh: true });

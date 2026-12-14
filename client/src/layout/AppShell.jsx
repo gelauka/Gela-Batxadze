@@ -3,7 +3,6 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useSession } from '../session.jsx';
 import { useI18n } from '../i18n.jsx';
 import Icon from '../ui/icons.jsx';
-import { IconButton } from '../ui/index.jsx';
 import ChangePasswordModal from '../components/ChangePasswordModal.jsx';
 
 const NAV = [
@@ -32,6 +31,13 @@ const NAV = [
   },
 ];
 
+const MOBILE_TABS = [
+  { to: '/', label: 'nav.dashboard', icon: 'dashboard', end: true, perm: 'dashboard.view' },
+  { to: '/products', label: 'nav.products', icon: 'box', perm: 'products.view' },
+  { to: '/stock', label: 'nav.stock', icon: 'layers', perm: 'stock.view' },
+  { to: '/purchases', label: 'nav.purchases', icon: 'cart', perm: 'purchases.view' },
+];
+
 export default function AppShell() {
   const { user, can, logout } = useSession();
   const { t, lang, setLang } = useI18n();
@@ -40,6 +46,14 @@ export default function AppShell() {
   const [pwdOpen, setPwdOpen] = useState(false);
   const location = useLocation();
   const menuRef = useRef(null);
+
+  const isTabRoute = MOBILE_TABS.some((tab) =>
+    tab.end ? location.pathname === tab.to : location.pathname.startsWith(tab.to)
+  );
+
+  const current = NAV.flatMap((group) => group.items).find((item) =>
+    item.end ? location.pathname === item.to : location.pathname.startsWith(item.to)
+  );
 
   useEffect(() => {
     setDrawer(false);
@@ -108,8 +122,10 @@ export default function AppShell() {
       <div className="main">
         <header className="topbar">
           <div className="topbar-left">
-            <IconButton icon="menu" label="menu" className="only-mobile" onClick={() => setDrawer(true)} />
-            <span className="topbar-title">{t('app.name')}</span>
+            <span className="topbar-brand" aria-hidden="true">
+              <span className="brand-mark brand-mark-sm">SF</span>
+            </span>
+            <span className="topbar-title">{current ? t(current.label) : t('app.name')}</span>
           </div>
           <div className="topbar-right">
             <div className="lang-switch" role="group" aria-label="Language">
@@ -192,6 +208,28 @@ export default function AppShell() {
           <Outlet />
         </main>
       </div>
+
+      <nav className="tabbar" aria-label="Main navigation">
+        {MOBILE_TABS.filter((tab) => can(tab.perm)).map((tab) => (
+          <NavLink
+            key={tab.to}
+            to={tab.to}
+            end={tab.end}
+            className={({ isActive }) => `tabbar-item ${isActive ? 'tabbar-item-active' : ''}`}
+          >
+            <Icon name={tab.icon} size={20} />
+            <span>{t(tab.label)}</span>
+          </NavLink>
+        ))}
+        <button
+          type="button"
+          className={`tabbar-item ${isTabRoute ? '' : 'tabbar-item-active'}`}
+          onClick={() => setDrawer(true)}
+        >
+          <Icon name="menu" size={20} />
+          <span>{t('nav.more')}</span>
+        </button>
+      </nav>
 
       <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} forced={Boolean(user?.mustChangePassword)} />
     </div>

@@ -429,34 +429,6 @@ describe('reports and audit', () => {
   });
 });
 
-describe('demo data isolation', () => {
-  it('loads demo data without touching real records', async () => {
-    const before = await admin.get('/api/settings/overview').set(json);
-    const res = await admin.post('/api/settings/demo').set(json).send({});
-    expect(res.status).toBe(201);
-    const after = await admin.get('/api/settings/overview').set(json);
-    expect(after.body.counts.products).toBe(before.body.counts.products + 12);
-    expect(after.body.demo.loaded).toBe(true);
-  });
-
-  it('purges demo data and keeps real records', async () => {
-    const before = await admin.get('/api/settings/overview').set(json);
-    const res = await admin.delete('/api/settings/demo').set(json);
-    expect(res.status).toBe(200);
-    const after = await admin.get('/api/settings/overview').set(json);
-    expect(after.body.demo.loaded).toBe(false);
-    expect(after.body.counts.products).toBe(before.body.counts.products - 12);
-    expect(after.body.counts.products).toBe(2);
-  });
-
-  it('keeps stock consistent after the demo purge', async () => {
-    const rows = getDb().prepare('SELECT COUNT(*) AS c FROM stock WHERE quantity < 0').get();
-    expect(rows.c).toBe(0);
-    const real = await admin.get('/api/stock?warehouseId=1').set(json);
-    expect(real.body.items.length).toBeGreaterThan(0);
-  });
-});
-
 describe('backups', () => {
   it('creates and lists a backup', async () => {
     const created = await admin.post('/api/settings/backups').set(json).send({});

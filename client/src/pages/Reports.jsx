@@ -136,6 +136,7 @@ export default function Reports() {
                     {data.data.columns.map((column) => (
                       <td
                         key={column.key}
+                        data-label={column.label}
                         style={{ textAlign: column.align || 'left' }}
                         className={column.align === 'right' ? 'cell-num' : ''}
                       >

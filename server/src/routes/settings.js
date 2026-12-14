@@ -4,7 +4,6 @@ import { wrap, notFound } from '../http.js';
 import { requireAuth } from '../auth.js';
 import { requirePerm } from '../permissions.js';
 import { audit } from '../audit.js';
-import { loadDemo, purgeDemo, demoCounts } from '../services/demo.js';
 import {
   createBackup,
   listBackups,
@@ -36,33 +35,10 @@ router.get(
     };
     res.json({
       counts,
-      demo: demoCounts(db),
       backups: listBackups(),
       database: { file: DB_FILE, size: databaseSize() },
       version: process.env.APP_VERSION || '1.0.0',
     });
-  })
-);
-
-router.post(
-  '/demo',
-  adminOnly,
-  wrap(async (req, res) => {
-    const db = getDb();
-    const result = loadDemo(db, req.user);
-    audit(req, { action: 'demo.load', entity: 'system', details: result });
-    res.status(result.created ? 201 : 200).json(result);
-  })
-);
-
-router.delete(
-  '/demo',
-  adminOnly,
-  wrap(async (req, res) => {
-    const db = getDb();
-    const result = purgeDemo(db);
-    audit(req, { action: 'demo.purge', entity: 'system', details: result });
-    res.json(result);
   })
 );
 

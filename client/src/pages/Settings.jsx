@@ -4,7 +4,6 @@ import { useI18n } from '../i18n.jsx';
 import { useApi } from '../hooks.js';
 import { useToast } from '../ui/Toast.jsx';
 import {
-  Badge,
   Button,
   Card,
   ConfirmDialog,
@@ -19,7 +18,6 @@ export default function Settings() {
   const toast = useToast();
   const { data, loading, reload } = useApi('/settings/overview');
   const [busy, setBusy] = useState('');
-  const [confirmPurge, setConfirmPurge] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
 
   const run = async (key, fn, success) => {
@@ -36,14 +34,12 @@ export default function Settings() {
   };
 
   const counts = data?.counts;
-  const demo = data?.demo;
 
   return (
     <div className="page">
       <PageHeader title={t('set.title')} subtitle={t('set.subtitle')} />
 
-      <div className="grid-2">
-        <Card title={t('set.system')}>
+      <Card title={t('set.system')}>
           {loading ? (
             <div className="table-skeleton">
               <Skeleton height={16} />
@@ -95,39 +91,7 @@ export default function Settings() {
               <p className="cell-muted">{t('set.backupHint')}</p>
             </div>
           )}
-        </Card>
-
-        <Card title={t('set.demo')} actions={demo?.loaded ? <Badge tone="warning">{t('label.active')}</Badge> : null}>
-          <div className="form-grid">
-            <p className="cell-muted">{t('set.demoDesc')}</p>
-            <div className="chip-row">
-              <Button
-                icon="plus"
-                onClick={() => run('demo-load', () => api.post('/settings/demo', {}, { idempotencyKey: newKey() }), t('set.demoLoaded'))}
-                loading={busy === 'demo-load'}
-                disabled={demo?.loaded}
-              >
-                {t('set.loadDemo')}
-              </Button>
-              <Button
-                variant="danger-ghost"
-                icon="trash"
-                onClick={() => setConfirmPurge(true)}
-                disabled={!demo?.loaded}
-              >
-                {t('set.purgeDemo')}
-              </Button>
-            </div>
-            {demo?.loaded ? (
-              <div className="chip-row">
-                <span className="chip">{t('set.products')}: {demo.products}</span>
-                <span className="chip">{t('set.suppliers')}: {demo.suppliers}</span>
-                <span className="chip">{t('set.orders')}: {demo.orders}</span>
-              </div>
-            ) : null}
-          </div>
-        </Card>
-      </div>
+      </Card>
 
       <Card
         title={t('set.backups')}
@@ -160,11 +124,13 @@ export default function Settings() {
               <tbody>
                 {data.backups.map((backup) => (
                   <tr key={backup.name}>
-                    <td>
+                    <td data-label={t('label.name')}>
                       <span className="cell-strong">{backup.name}</span>
                     </td>
-                    <td className="cell-muted">{fmt.dateTime(backup.createdAt)}</td>
-                    <td className="cell-num" style={{ textAlign: 'right' }}>
+                    <td className="cell-muted" data-label={t('set.createdAt')}>
+                      {fmt.dateTime(backup.createdAt)}
+                    </td>
+                    <td className="cell-num" data-label={t('set.size')} style={{ textAlign: 'right' }}>
                       {fmt.bytes(backup.size)}
                     </td>
                     <td>
@@ -197,18 +163,6 @@ export default function Settings() {
           <EmptyState icon="database" title={t('set.backupEmpty')} />
         )}
       </Card>
-
-      <ConfirmDialog
-        open={confirmPurge}
-        title={t('set.purgeDemo')}
-        message={t('set.purgeConfirm')}
-        busy={busy === 'demo-purge'}
-        onConfirm={async () => {
-          await run('demo-purge', () => api.del('/settings/demo'), t('set.demoPurged'));
-          setConfirmPurge(false);
-        }}
-        onClose={() => setConfirmPurge(false)}
-      />
 
       <ConfirmDialog
         open={Boolean(confirmDelete)}

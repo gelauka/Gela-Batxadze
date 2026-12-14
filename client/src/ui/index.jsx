@@ -238,7 +238,12 @@ export function DataTable({ columns, rows, loading, empty, rowKey, onRowClick, m
               className={onRowClick ? 'row-clickable' : ''}
             >
               {columns.map((column) => (
-                <td key={column.key} style={{ textAlign: column.align || 'left' }} className={column.className || ''}>
+                <td
+                  key={column.key}
+                  data-label={column.label || ''}
+                  style={{ textAlign: column.align || 'left' }}
+                  className={column.className || ''}
+                >
                   {column.render ? column.render(row) : row[column.key]}
                 </td>
               ))}
