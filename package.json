@@ -1,0 +1,20 @@
+{
+  "name": "gela-stock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "მარაგების მართვის სისტემა — inventory management for multiple warehouses",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev:api": "npm --workspace server run dev",
+    "dev:web": "npm --workspace client run dev",
+    "build": "npm --workspace client run build",
+    "start": "npm --workspace server run start",
+    "test": "npm --workspace server run test"
+  }
+}
