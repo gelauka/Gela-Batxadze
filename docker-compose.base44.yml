@@ -1,0 +1,298 @@
+# Development stack for the Studio social video app.
+#
+# Everything runs from the cloned source: the Next.js dev server is mounted
+# from the repository, and Supabase (Auth, PostgREST, Storage) runs as real
+# services so authentication, Row Level Security and storage behave exactly as
+# they do on a hosted Supabase project.
+#
+# Local infrastructure credentials live in ./docker/supabase/dev.env.
+# /run/base44/app.env is listed LAST so any value configured in the Base44
+# dashboard (for example a hosted Supabase project) wins over the dev defaults.
+
+name: app
+
+services:
+  db:
+    image: supabase/postgres:15.8.1.060
+    restart: on-failure
+    env_file:
+      - ./docker/supabase/dev.env
+      - /run/base44/app.env
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1 -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 40s
+
+  # Gives the Supabase service roles a password so the auth, REST and storage
+  # containers can connect (the base image leaves them passwordless).
+  db-init:
+    image: postgres:15
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - ./docker/supabase/dev.env
+      - /run/base44/app.env
+    environment:
+      PGHOST: db
+      PGUSER: supabase_admin
+      PGDATABASE: postgres
+    entrypoint:
+      - /bin/sh
+      - -ec
+    command:
+      - |
+        for role in authenticator supabase_auth_admin supabase_storage_admin supabase_admin; do
+          psql -v ON_ERROR_STOP=1 -c "alter role $${role} with login password '$${POSTGRES_PASSWORD}'"
+        done
+        # storage-api owns and migrates the storage schema itself.
+        psql -v ON_ERROR_STOP=1 -c "grant all privileges on database postgres to supabase_storage_admin"
+        psql -v ON_ERROR_STOP=1 -c "grant usage, create on schema public to supabase_storage_admin"
+        psql -v ON_ERROR_STOP=1 -c "grant usage on schema extensions to supabase_storage_admin"
+        # The base image ships a storage schema with no migration history, which
+        # blocks storage-api from applying its own migrations. Drop it once, and
+        # only while it has never been migrated (restarts keep their data).
+        psql -v ON_ERROR_STOP=1 -c "do \$$\$$
+          begin
+            if exists (
+              select 1 from information_schema.tables
+              where table_schema = 'storage' and table_name = 'buckets'
+            ) and not exists (
+              select 1 from information_schema.columns
+              where table_schema = 'storage' and table_name = 'buckets' and column_name = 'public'
+            ) then
+              drop schema storage cascade;
+            end if;
+          end
+        \$$\$$;"
+        echo "service roles ready"
+
+  auth:
+    image: supabase/gotrue:v2.177.0
+    restart: on-failure
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    env_file:
+      - ./docker/supabase/dev.env
+      - /run/base44/app.env
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      GOTRUE_SITE_URL: https://3000-${BASE44_PUBLIC_HOST_SUFFIX:-localhost}
+      API_EXTERNAL_URL: https://3000-${BASE44_PUBLIC_HOST_SUFFIX:-localhost}
+      GOTRUE_URI_ALLOW_LIST: "*"
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "604800"
+      GOTRUE_PASSWORD_MIN_LENGTH: "8"
+      GOTRUE_LOG_LEVEL: warn
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-q",
+          "--spider",
+          "http://127.0.0.1:9999/health",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  rest:
+    image: postgrest/postgrest:v12.2.12
+    restart: on-failure
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    env_file:
+      - ./docker/supabase/dev.env
+      - /run/base44/app.env
+    environment:
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+      PGRST_SERVER_PORT: "3000"
+      PGRST_LOG_LEVEL: error
+    # The PostgREST image is a scratch image with no shell or HTTP client, so it
+    # cannot probe itself. Its responsiveness is covered by the gateway
+    # healthcheck below, which requests /rest/v1/ through nginx.
+    healthcheck:
+      disable: true
+
+  storage:
+    image: supabase/storage-api:v1.11.13
+    restart: on-failure
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+      rest:
+        condition: service_started
+    env_file:
+      - ./docker/supabase/dev.env
+      - /run/base44/app.env
+    environment:
+      PORT: "5000"
+      DATABASE_SEARCH_PATH: storage
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: stub
+      REGION: stub
+      GLOBAL_S3_BUCKET: stub
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+      FILE_SIZE_LIMIT: "524288000"
+    volumes:
+      - storage_data:/var/lib/storage
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:5000/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  gateway:
+    image: nginx:alpine
+    restart: on-failure
+    depends_on:
+      auth:
+        condition: service_healthy
+      rest:
+        condition: service_started
+      storage:
+        condition: service_healthy
+    volumes:
+      - ./docker/supabase/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    # Probes every upstream this gateway fronts and names the one that failed.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          ok=1
+          wget -q -O /dev/null http://127.0.0.1:8000/auth/v1/health || { echo "auth upstream failed"; ok=0; }
+          wget -q -O /dev/null http://127.0.0.1:8000/rest/v1/ || { echo "rest upstream failed"; ok=0; }
+          wget -q -O /dev/null http://127.0.0.1:8000/storage/v1/status || { echo "storage upstream failed"; ok=0; }
+          [ "$$ok" = "1" ]
+      interval: 15s
+      timeout: 8s
+      retries: 8
+      start_period: 20s
+
+  # Applies the schema, RLS policies and bucket definitions once Postgres and
+  # the Supabase service schemas are ready. Re-runs are safe (idempotent SQL).
+  db-setup:
+    image: postgres:15
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+      storage:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+    env_file:
+      - ./docker/supabase/dev.env
+      - /run/base44/app.env
+    environment:
+      PGHOST: db
+      PGUSER: supabase_admin
+      PGDATABASE: postgres
+    volumes:
+      - ./db:/db:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+    command:
+      - |
+        echo "waiting for supabase schemas"
+        i=0
+        until [ "$$(psql -tAc "select (to_regclass('auth.users') is not null and to_regclass('storage.buckets') is not null)")" = "t" ]; do
+          i=$$((i+1))
+          if [ $$i -gt 90 ]; then echo "supabase schemas did not appear"; exit 1; fi
+          sleep 2
+        done
+        echo "waiting for auth schema migrations"
+        until [ "$$(psql -tAc "select count(*) from information_schema.columns where table_schema='auth' and table_name='users' and column_name='encrypted_password'")" = "1" ]; do
+          i=$$((i+1))
+          if [ $$i -gt 90 ]; then echo "auth schema not ready"; exit 1; fi
+          sleep 2
+        done
+        for f in /db/*.sql; do
+          echo "applying $$f"
+          psql -v ON_ERROR_STOP=1 -f "$$f"
+        done
+        echo "database ready"
+
+  app:
+    build:
+      context: .
+      dockerfile: ./docker/app/Dockerfile
+    restart: on-failure
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
+    env_file:
+      - ./docker/supabase/dev.env
+      - /run/base44/app.env
+    environment:
+      NODE_ENV: development
+      BASE44_PREVIEW_MODE: ${BASE44_PREVIEW_MODE:-}
+      BASE44_PUBLIC_HOST_SUFFIX: ${BASE44_PUBLIC_HOST_SUFFIX:-}
+      BASE44_SANDBOX_HOST_DOMAIN: ${BASE44_SANDBOX_HOST_DOMAIN:-}
+      NEXT_TELEMETRY_DISABLED: "1"
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ./:/app
+      - app_node_modules:/app/node_modules
+      - app_next_cache:/app/.next
+    ports:
+      - "3000:3000"
+    working_dir: /app
+    # Installs from the lockfile on every start (fast when the volume is warm),
+    # then runs the Next.js dev server so edits hot-reload from the bind mount.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        npm install --no-audit --no-fund --prefer-offline
+        exec npx next dev --hostname 0.0.0.0 --port 3000
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+volumes:
+  db_data:
+  storage_data:
+  app_node_modules:
+  app_next_cache:
